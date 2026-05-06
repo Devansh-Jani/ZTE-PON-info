@@ -24,6 +24,16 @@ ROUTER_USERNAME = os.getenv("ROUTER_USERNAME", "")
 ROUTER_PASSWORD = os.getenv("ROUTER_PASSWORD", "")
 REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", "10"))
 DEBUG_LOG_TRUNCATE = int(os.getenv("DEBUG_LOG_TRUNCATE", "4000"))
+FLASK_HOST = os.getenv("FLASK_HOST", "0.0.0.0")
+FLASK_PORT = int(os.getenv("FLASK_PORT", "5000"))
+PON_MENU_TAG = os.getenv("PON_MENU_TAG", "ponopticalinfo")
+PON_MENU_LOCATION = os.getenv("PON_MENU_LOCATION", "0")
+PON_MENU_PREFETCH_ENABLED = os.getenv("PON_MENU_PREFETCH_ENABLED", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 class RouterError(Exception):
@@ -94,7 +104,10 @@ def build_optical_url() -> str:
 
 
 def build_pon_optical_menu_view_url() -> str:
-    return f"{ROUTER_BASE_URL}/?_type=menuView&_tag=ponopticalinfo&Menu3Location=0&_={int(time.time() * 1000)}"
+    return (
+        f"{ROUTER_BASE_URL}/?_type=menuView&_tag={PON_MENU_TAG}"
+        f"&Menu3Location={PON_MENU_LOCATION}&_={int(time.time() * 1000)}"
+    )
 
 
 def parse_login_response(text: str) -> Dict[str, object]:
@@ -299,29 +312,42 @@ def fetch_router_snapshot() -> RouterSnapshot:
     session = requests.Session()
     sid, session_token = login(session)
 
-    menu_view_url = build_pon_optical_menu_view_url()
-    menu_view_headers = {
-        "X-Requested-With": "XMLHttpRequest",
-        "Referer": f"{ROUTER_BASE_URL}/",
-        "Accept": "*/*",
-    }
-    debug_log(
-        "PON OPTICAL MENU VIEW REQUEST",
-        {
-            "method": "GET",
-            "url": menu_view_url,
-            "headers": menu_view_headers,
-            "session_cookies_before": dump_session_cookies(session),
-            "page_session_tmp_token": session_token,
-        },
-    )
-    menu_view_response = session.get(
-        menu_view_url,
-        headers=menu_view_headers,
-        timeout=REQUEST_TIMEOUT,
-    )
-    log_response("PON OPTICAL MENU VIEW", menu_view_response)
-    menu_view_response.raise_for_status()
+    if PON_MENU_PREFETCH_ENABLED:
+        menu_view_url = build_pon_optical_menu_view_url()
+        menu_view_headers = {
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": f"{ROUTER_BASE_URL}/",
+            "Accept": "*/*",
+        }
+        debug_log(
+            "PON OPTICAL MENU VIEW REQUEST",
+            {
+                "method": "GET",
+                "url": menu_view_url,
+                "headers": menu_view_headers,
+                "session_cookies_before": dump_session_cookies(session),
+                "page_session_tmp_token": session_token,
+                "pon_menu_tag": PON_MENU_TAG,
+                "pon_menu_location": PON_MENU_LOCATION,
+            },
+        )
+        menu_view_response = session.get(
+            menu_view_url,
+            headers=menu_view_headers,
+            timeout=REQUEST_TIMEOUT,
+        )
+        log_response("PON OPTICAL MENU VIEW", menu_view_response)
+        if menu_view_response.status_code == 404:
+            debug_log(
+                "PON OPTICAL MENU VIEW SKIPPED",
+                {
+                    "reason": "Router returned 404 for configured menuView path.",
+                    "pon_menu_tag": PON_MENU_TAG,
+                    "pon_menu_location": PON_MENU_LOCATION,
+                },
+            )
+        else:
+            menu_view_response.raise_for_status()
 
     optical_url = build_optical_url()
     optical_headers = {
@@ -388,6 +414,12 @@ if __name__ == "__main__":
             "router_base_url": ROUTER_BASE_URL,
             "router_username": ROUTER_USERNAME,
             "request_timeout": REQUEST_TIMEOUT,
+            "flask_host": FLASK_HOST,
+            "flask_port": FLASK_PORT,
+            "pon_menu_tag": PON_MENU_TAG,
+            "pon_menu_location": PON_MENU_LOCATION,
+            "pon_menu_prefetch_enabled": PON_MENU_PREFETCH_ENABLED,
         },
     )
-    app.run(debug=True)
+    app.run(host=FLASK_HOST, port=FLASK_PORT, debug=True)
+
